@@ -18,6 +18,7 @@ import {
 import {
   createRouteErrorGuard,
   installUnhandledRejectionGuard,
+  sanitizeUrlForLog,
 } from './helpers/route_guard';
 
 dotenv.config();
@@ -263,7 +264,9 @@ const createContext = async (
             if (request.isNavigationRequest()) {
               securityState.blockedNavigationRequestUrl = requestUrlString;
             }
-            console.warn(`Blocked request: ${requestUrlString}`);
+            console.warn('Blocked insecure request', {
+              url: sanitizeUrlForLog(requestUrlString),
+            });
             await route.abort('blockedbyclient');
             return;
           }
@@ -273,7 +276,7 @@ const createContext = async (
         const hostname = new URL(requestUrlString).hostname.toLowerCase();
 
         if (AD_SERVING_DOMAINS.some((domain) => hostname.includes(domain))) {
-          console.log(hostname);
+          console.log('Blocked ad domain request', { hostname });
           await route.abort();
           return;
         }
