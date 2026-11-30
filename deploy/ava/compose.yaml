@@ -49,7 +49,7 @@ services:
   browser:
     cpus: 16
     mem_limit: 12g
-    image: ava-firecrawl-browser:2.11.880-rb1
+    image: ava-firecrawl-browser:2.11.880-rb2
     build:
       context: ../..
       dockerfile: deploy/ava/Dockerfile.browser

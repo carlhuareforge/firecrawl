@@ -1,3 +1,4 @@
 *
 !apps/playwright-service-ts/api.ts
 !apps/playwright-service-ts/helpers/user_agent.ts
+!apps/playwright-service-ts/helpers/route_guard.ts

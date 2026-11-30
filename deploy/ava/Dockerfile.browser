@@ -2,10 +2,11 @@ FROM ghcr.io/firecrawl/firecrawl@sha256:cb8c47bbeb759ebd16edd7f76425dadece8df79d
 WORKDIR /app
 COPY apps/playwright-service-ts/api.ts /tmp/browser.ts
 COPY apps/playwright-service-ts/helpers/user_agent.ts /tmp/user_agent.ts
+COPY apps/playwright-service-ts/helpers/route_guard.ts /tmp/route_guard.ts
 RUN node -e '\
   const fs = require("node:fs"); \
   const ts = require("typescript"); \
-  for (const [src, dst] of [["/tmp/browser.ts", "/tmp/api.js"], ["/tmp/user_agent.ts", "/tmp/user_agent.js"]]) { \
+  for (const [src, dst] of [["/tmp/browser.ts", "/tmp/api.js"], ["/tmp/user_agent.ts", "/tmp/user_agent.js"], ["/tmp/route_guard.ts", "/tmp/route_guard.js"]]) { \
     const result = ts.transpileModule(fs.readFileSync(src, "utf8"), { \
       fileName: src, reportDiagnostics: true, \
       compilerOptions: { target: ts.ScriptTarget.ES2016, module: ts.ModuleKind.CommonJS, esModuleInterop: true } \
@@ -22,4 +23,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl procps ca-
 RUN echo "7b76d496d68bbaf46b6fede33e8063336e00583ded8901a1c5d3296b883d231e  dist/api.js" | sha256sum -c -
 COPY --from=compile /tmp/api.js dist/api.js
 COPY --from=compile /tmp/user_agent.js dist/helpers/user_agent.js
+COPY --from=compile /tmp/route_guard.js dist/helpers/route_guard.js
 ENTRYPOINT ["node", "dist/api.js"]

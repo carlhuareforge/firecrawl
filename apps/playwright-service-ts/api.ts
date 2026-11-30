@@ -15,6 +15,10 @@ import {
   buildDesktopChromeUserAgent,
   resolveContextUserAgent,
 } from './helpers/user_agent';
+import {
+  createRouteErrorGuard,
+  installUnhandledRejectionGuard,
+} from './helpers/route_guard';
 
 dotenv.config();
 
@@ -152,6 +156,7 @@ class Semaphore {
   }
 }
 const pageSemaphore = new Semaphore(MAX_CONCURRENT_PAGES);
+const routeErrorGuard = createRouteErrorGuard();
 
 const AD_SERVING_DOMAINS = [
   'doubleclick.net',
@@ -229,45 +234,52 @@ const createContext = async (
   if (BLOCK_MEDIA) {
     await newContext.route(
       '**/*.{png,jpg,jpeg,gif,svg,mp3,mp4,avi,flac,ogg,wav,webm}',
-      async (route: Route, request: PlaywrightRequest) => {
-        await route.abort();
-      },
+      routeErrorGuard.guardRouteHandler(
+        async (route: Route, _request: PlaywrightRequest) => {
+          await route.abort();
+        },
+      ),
     );
   }
 
   // Intercept all requests to avoid loading ads
   await newContext.route(
     '**/*',
-    async (route: Route, request: PlaywrightRequest) => {
-      if (
-        BLOCK_RESOURCE_TYPES.has(request.resourceType()) &&
-        !request.isNavigationRequest()
-      ) {
-        return route.abort();
-      }
-
-      const requestUrlString = request.url();
-      try {
-        await assertSafeTargetUrl(requestUrlString);
-      } catch (error) {
-        if (error instanceof InsecureConnectionError) {
-          if (request.isNavigationRequest()) {
-            securityState.blockedNavigationRequestUrl = requestUrlString;
-          }
-          console.warn(`Blocked request: ${requestUrlString}`);
-          return route.abort('blockedbyclient');
+    routeErrorGuard.guardRouteHandler(
+      async (route: Route, request: PlaywrightRequest) => {
+        if (
+          BLOCK_RESOURCE_TYPES.has(request.resourceType()) &&
+          !request.isNavigationRequest()
+        ) {
+          await route.abort();
+          return;
         }
-        throw error;
-      }
 
-      const hostname = new URL(requestUrlString).hostname.toLowerCase();
+        const requestUrlString = request.url();
+        try {
+          await assertSafeTargetUrl(requestUrlString);
+        } catch (error) {
+          if (error instanceof InsecureConnectionError) {
+            if (request.isNavigationRequest()) {
+              securityState.blockedNavigationRequestUrl = requestUrlString;
+            }
+            console.warn(`Blocked request: ${requestUrlString}`);
+            await route.abort('blockedbyclient');
+            return;
+          }
+          throw error;
+        }
 
-      if (AD_SERVING_DOMAINS.some((domain) => hostname.includes(domain))) {
-        console.log(hostname);
-        return route.abort();
-      }
-      return route.continue();
-    },
+        const hostname = new URL(requestUrlString).hostname.toLowerCase();
+
+        if (AD_SERVING_DOMAINS.some((domain) => hostname.includes(domain))) {
+          console.log(hostname);
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      },
+    ),
   );
 
   return { context: newContext, securityState };
@@ -364,6 +376,7 @@ app.get('/health', async (req: Request, res: Response) => {
 
     const { context: testContext } = await createContext();
     const testPage = await testContext.newPage();
+    await testContext.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
     await testPage.close();
     await testContext.close();
 
@@ -423,10 +436,15 @@ app.post('/scrape', async (req: Request, res: Response) => {
   let requestContext: BrowserContext | null = null;
   let closingContext: Promise<void> | undefined;
   const closeContext = () => {
-    if (requestContext) {
-      closingContext ??= requestContext.close().catch((error) => {
-        console.warn('Failed to close scrape context:', error);
-      });
+    const context = requestContext;
+    if (context) {
+      closingContext ??= context
+        .unrouteAll({ behavior: 'ignoreErrors' })
+        .catch(() => {})
+        .then(() => context.close())
+        .catch((error) => {
+          console.warn('Failed to close scrape context:', error);
+        });
     }
     return closingContext;
   };
@@ -595,6 +613,7 @@ const start = async () => {
   ssrfProxyPort = await startSSRFProxy();
   await initializeBrowser();
   app.listen(port, () => {
+    installUnhandledRejectionGuard({ routeGuard: routeErrorGuard });
     console.log(`Server is running on port ${port}`);
   });
 };
